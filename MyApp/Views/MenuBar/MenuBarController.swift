@@ -15,11 +15,20 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         taskMenu.delegate = self
         statusItem?.menu = taskMenu
+        // Draw only the text interior, so the native cell cannot add a bezel or fill.
+        let cell = MenuInputCell(textCell: "")
+        cell.isEditable = true
+        cell.isSelectable = true
+        cell.isScrollable = true
+        cell.wraps = false
+        cell.isBordered = false
+        cell.isBezeled = false
+        cell.drawsBackground = false
+        input.cell = cell
         input.placeholderString = "Add a task…"
         input.font = .menuFont(ofSize: 0)
         input.isBordered = false
         input.isBezeled = false
-        input.bezelStyle = .squareBezel
         input.backgroundColor = .clear
         input.cell?.isBezeled = false
         input.drawsBackground = false
@@ -130,6 +139,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         }
         NSApplication.shared.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Avoids the text field cell's standard background and bezel drawing.
+private final class MenuInputCell: NSTextFieldCell {
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        drawInterior(withFrame: cellFrame, in: controlView)
     }
 }
 #endif
