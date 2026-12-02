@@ -42,6 +42,7 @@ final class ApalagiInteractor {
     var status = ""
     var lastSynced: Date?
     @ObservationIgnored private var pendingSync: Task<Void, Never>?
+    @ObservationIgnored private var completedTaskCleanup: Task<Void, Never>?
     private var revision = 0
     private let fileURL: URL
 
@@ -62,6 +63,34 @@ final class ApalagiInteractor {
             status = "Could not read saved items: \(error.localizedDescription)"
         }
         updateWidget()
+        completedTaskCleanup = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(600)) }
+                catch { return }
+                guard let self else { return }
+                self.clearCompletedTasks()
+            }
+        }
+    }
+
+    deinit {
+        completedTaskCleanup?.cancel()
+    }
+
+    private func clearCompletedTasks() {
+        let now = Date()
+        var changed = false
+        for index in items.indices where !items[index].deleted &&
+            items[index].kind == "todo" && items[index].isCompleted {
+            // Preserve deletion timestamps so sync cannot restore cleaned-up tasks.
+            items[index].deleted = true
+            items[index].updatedAt = now
+            changed = true
+        }
+        guard changed else { return }
+        persist()
+        revision += 1
+        scheduleSync()
     }
 
     func save(_ item: ApalagiItem) {

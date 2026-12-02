@@ -4,38 +4,29 @@ import AppKit
 import Observation
 
 @MainActor
-final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSTextFieldDelegate {
+final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = ApalagiModule.makePresenter()
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private let taskMenu = NSMenu()
-    private let input = NSTextField()
+    private let input = MenuTaskInput(frame: .zero)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         taskMenu.delegate = self
         statusItem?.menu = taskMenu
-        // Draw only the text interior, so the native cell cannot add a bezel or fill.
-        let cell = MenuInputCell(textCell: "")
-        cell.isEditable = true
-        cell.isSelectable = true
-        cell.isScrollable = true
-        cell.wraps = false
-        cell.isBordered = false
-        cell.isBezeled = false
-        cell.drawsBackground = false
-        input.cell = cell
-        input.placeholderString = "Add a task…"
         input.font = .menuFont(ofSize: 0)
-        input.isBordered = false
-        input.isBezeled = false
-        input.backgroundColor = .clear
-        input.cell?.isBezeled = false
+        input.textColor = .labelColor
+        input.insertionPointColor = .labelColor
+        input.isRichText = false
         input.drawsBackground = false
+        input.backgroundColor = .clear
         input.focusRingType = .none
-        input.delegate = self
-        input.target = self
-        input.action = #selector(addTask)
+        input.textContainerInset = NSSize(width: 0, height: 2)
+        input.textContainer?.lineFragmentPadding = 0
+        input.textContainer?.maximumNumberOfLines = 1
+        input.textContainer?.lineBreakMode = .byTruncatingTail
+        input.onSubmit = { [weak self] in self?.addTask() }
         input.setAccessibilityLabel("Add a task")
         observeItems()
         store.scheduleSync()
@@ -45,7 +36,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         withObservationTracking {
             let total = store.totalTaskCount
             let done = store.completedTaskCount
-            statusItem?.button?.title = total == 0 ? "" : "\(done)/\(total)"
+            statusItem?.button?.title = done == total ? "" : "\(done)/\(total)"
             statusItem?.button?.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: "Tasks")
             statusItem?.button?.imagePosition = .imageLeading
             statusItem?.button?.setAccessibilityLabel("\(done) of \(total) tasks completed")
@@ -63,11 +54,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             menu.addItem(empty)
         }
         for task in remaining {
-            let item = NSMenuItem(title: task.title, action: #selector(completeTask(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = task.id
-            item.image = NSImage(systemSymbolName: "circle", accessibilityDescription: "Mark complete")
-            menu.addItem(item)
+            menu.addItem(taskItem(task))
         }
         let completed = store.completedTasks
         if !completed.isEmpty {
@@ -76,22 +63,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             heading.isEnabled = false
             menu.addItem(heading)
             for task in completed {
-                let item = NSMenuItem(title: task.title, action: #selector(completeTask(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = task.id
-                item.attributedTitle = NSAttributedString(string: task.title, attributes: [
-                    .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                    .foregroundColor: NSColor.secondaryLabelColor,
-                    .font: NSFont.menuFont(ofSize: 0)
-                ])
-                item.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Mark incomplete")
-                menu.addItem(item)
+                menu.addItem(taskItem(task))
             }
         }
         menu.addItem(.separator())
         let fieldItem = NSMenuItem()
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 36))
-        input.frame = NSRect(x: 20, y: 8, width: 240, height: 20)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        input.frame = NSRect(x: 20, y: 2, width: 240, height: 20)
         container.addSubview(input)
         fieldItem.view = container
         menu.addItem(fieldItem)
@@ -99,32 +77,82 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         settings.image = nil
+        if #available(macOS 27.0, *) {
+            settings.preferredImageVisibility = .hidden
+        }
         menu.addItem(settings)
         let quit = NSMenuItem(title: "Quit Apalagi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
         store.scheduleSync()
     }
 
-    func controlTextDidBeginEditing(_ notification: Notification) {
-        // The shared field editor has its own background while the input is focused.
-        if let editor = input.currentEditor() as? NSTextView {
-            editor.drawsBackground = false
-            editor.backgroundColor = .clear
+    private func taskItem(_ task: ApalagiItem) -> NSMenuItem {
+        // Custom-view controls receive clicks without NSMenu's automatic dismissal.
+        let item = NSMenuItem(title: task.title, action: nil, keyEquivalent: "")
+        let row = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 26))
+        let button = NSButton(title: task.title, target: self, action: #selector(completeTask(_:)))
+        button.identifier = NSUserInterfaceItemIdentifier(task.id.uuidString)
+        button.frame = NSRect(x: 18, y: 2, width: 244, height: 22)
+        button.isBordered = false
+        button.alignment = .left
+        button.imagePosition = .imageLeading
+        button.image = NSImage(systemSymbolName: task.isCompleted ? "checkmark.circle.fill" : "circle",
+                               accessibilityDescription: nil)
+        button.font = .menuFont(ofSize: 0)
+        button.lineBreakMode = .byTruncatingTail
+        button.attributedTitle = taskTitle(task.title, completed: task.isCompleted)
+        button.setAccessibilityLabel("\(task.title), \(task.isCompleted ? "mark incomplete" : "mark complete")")
+        row.addSubview(button)
+        item.view = row
+        return item
+    }
+
+    private func taskTitle(_ title: String, completed: Bool) -> NSAttributedString {
+        NSAttributedString(string: title, attributes: [
+            .strikethroughStyle: completed ? NSUnderlineStyle.single.rawValue : 0,
+            .foregroundColor: completed ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            .font: NSFont.menuFont(ofSize: 0)
+        ])
+    }
+
+    @objc private func completeTask(_ sender: NSButton) {
+        guard let value = sender.identifier?.rawValue, let id = UUID(uuidString: value),
+              let task = store.items.first(where: { $0.id == id }) else { return }
+        sender.isEnabled = false
+        sender.attributedTitle = taskTitle(task.title, completed: !task.isCompleted)
+        sender.image = NSImage(systemSymbolName: task.isCompleted ? "circle" : "checkmark.circle.fill",
+                               accessibilityDescription: nil)
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            sender.animator().alphaValue = 0.35
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.store.toggle(task)
+                self.menuNeedsUpdate(self.taskMenu)
+                self.taskMenu.update()
+            }
         }
     }
 
-    @objc private func completeTask(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID,
-              let task = store.items.first(where: { $0.id == id }) else { return }
-        store.toggle(task)
-    }
-
     @objc private func addTask() {
-        let title = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         store.save(ApalagiItem(title: title))
-        input.stringValue = ""
-        taskMenu.cancelTracking()
+        input.string = ""
+        input.needsDisplay = true
+        let window = input.window
+        menuNeedsUpdate(taskMenu)
+        taskMenu.update()
+        window?.makeFirstResponder(input)
+        if let row = taskMenu.items.first?.view {
+            row.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+                row.animator().alphaValue = 1
+            }
+        }
     }
 
     @objc private func openSettings() {
@@ -142,10 +170,38 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     }
 }
 
-/// Avoids the text field cell's standard background and bezel drawing.
-private final class MenuInputCell: NSTextFieldCell {
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        drawInterior(withFrame: cellFrame, in: controlView)
+/// A transparent editor avoids NSTextField's cell and shared field-editor chrome.
+private final class MenuTaskInput: NSTextView {
+    var onSubmit: (() -> Void)?
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty {
+            ("Add a task…" as NSString).draw(
+                at: NSPoint(x: 0, y: textContainerInset.height),
+                withAttributes: [
+                    .font: font ?? NSFont.menuFont(ofSize: 0),
+                    .foregroundColor: NSColor.placeholderTextColor
+                ]
+            )
+        }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if (event.keyCode == 36 || event.keyCode == 76) && !hasMarkedText() {
+            onSubmit?()
+        } else if event.keyCode == 53 {
+            enclosingMenuItem?.menu?.cancelTracking()
+        } else {
+            super.keyDown(with: event)
+        }
     }
 }
 #endif
