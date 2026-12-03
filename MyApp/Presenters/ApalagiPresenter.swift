@@ -47,10 +47,6 @@ final class ApalagiPresenter {
         get { interactor.token }
         set { interactor.token = newValue }
     }
-    var syncSecret: String {
-        get { interactor.syncSecret }
-        set { interactor.syncSecret = newValue }
-    }
     var syncing: Bool { interactor.syncing }
     var status: String { interactor.status }
     var lastSynced: Date? { interactor.lastSynced }

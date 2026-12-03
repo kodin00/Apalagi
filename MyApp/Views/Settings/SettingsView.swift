@@ -11,24 +11,19 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Sync", isOn: $store.syncEnabled)
-                    Text("Keep your todos and notes in sync with your own server.")
+                    Text("Sync your todos with your server. Notes stay on this device.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
 
                 Section {
-                    TextField("Worker URL", text: $store.workerURL)
+                    TextField("Base URL", text: $store.workerURL)
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         #endif
-                    SecureField("Token", text: $store.token)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
-                    SecureField("Secret key", text: $store.syncSecret)
+                    SecureField("TODO_WRITE_KEY", text: $store.token)
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -36,7 +31,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Server")
                 } footer: {
-                    Text("Enter the full HTTPS endpoint, including /sync, and the access token from your Worker. The optional secret key is sent in the X-Sync-Secret header; configure your Worker to require and validate it. Sync runs automatically after changes and when you open the app. You can also tap Sync Now.")
+                    Text("Enter your HTTPS base URL and TODO_WRITE_KEY. The same key is used for reads and writes and is stored in Keychain. Sync runs after changes and when you open the app. Todo titles and completion sync; notes stay on this device.")
                 }
 
                 Section("Sync Status") {

@@ -34,7 +34,7 @@ struct ItemEditor: View {
                         onSave(item)
                         dismiss()
                     }
-                    .disabled(item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (item.kind == "todo" && item.title.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > 160))
                 }
             }
         }

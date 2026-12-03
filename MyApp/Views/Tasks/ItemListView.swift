@@ -39,6 +39,7 @@ struct ItemListView: View {
                     }
                 }
             }
+            .refreshable { if isTodo { await store.sync() } }
             .navigationTitle(isTodo ? "Todos" : "Notes")
             .searchable(text: $store.searchText, prompt: "Search")
             .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {

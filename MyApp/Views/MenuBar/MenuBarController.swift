@@ -10,10 +10,16 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindow: NSWindow?
     private let taskMenu = NSMenu()
     private let input = MenuTaskInput(frame: .zero)
+    private var menuIsOpen = false
+    private let syncStatusItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private lazy var syncNowItem = NSMenuItem(title: "Sync Now", action: #selector(syncNow), keyEquivalent: "r")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         taskMenu.delegate = self
+        taskMenu.autoenablesItems = false
+        syncNowItem.target = self
+        syncStatusItem.isEnabled = false
         statusItem?.menu = taskMenu
         input.font = .menuFont(ofSize: 0)
         input.textColor = .labelColor
@@ -34,6 +40,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func observeItems() {
         withObservationTracking {
+            _ = store.items
+            updateSyncStatus()
             let total = store.totalTaskCount
             let done = store.completedTaskCount
             statusItem?.button?.title = done == total ? "" : "\(done)/\(total)"
@@ -41,8 +49,42 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem?.button?.imagePosition = .imageLeading
             statusItem?.button?.setAccessibilityLabel("\(done) of \(total) tasks completed")
         } onChange: { [weak self] in
-            Task { @MainActor in self?.observeItems() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.observeItems()
+                if self.menuIsOpen {
+                    self.menuNeedsUpdate(self.taskMenu)
+                    self.taskMenu.update()
+                }
+            }
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        store.scheduleSync()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menuIsOpen = true
+        store.scheduleSync()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuIsOpen = false
+    }
+
+    private func updateSyncStatus() {
+        let status = store.syncing ? "Syncing…" : !store.syncEnabled ? "Sync is off" :
+            store.status.isEmpty ? "Ready to sync" : store.status
+        syncStatusItem.title = String(status.prefix(80))
+        syncStatusItem.toolTip = status
+        syncNowItem.title = store.syncing ? "Syncing…" : "Sync Now"
+        syncNowItem.isEnabled = store.syncEnabled && !store.syncing
+        statusItem?.button?.toolTip = "Apalagi: " + status
+    }
+
+    @objc private func syncNow() {
+        Task { await store.sync() }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -74,6 +116,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fieldItem.view = container
         menu.addItem(fieldItem)
         menu.addItem(.separator())
+        updateSyncStatus()
+        menu.addItem(syncStatusItem)
+        menu.addItem(syncNowItem)
+        menu.addItem(.separator())
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         settings.image = nil
@@ -83,7 +129,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(settings)
         let quit = NSMenuItem(title: "Quit Apalagi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
-        store.scheduleSync()
     }
 
     private func taskItem(_ task: ApalagiItem) -> NSMenuItem {
@@ -139,6 +184,12 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func addTask() {
         let title = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
+        guard title.unicodeScalars.count <= 160 else {
+            input.toolTip = "Todo titles can contain at most 160 characters."
+            NSSound.beep()
+            return
+        }
+        input.toolTip = nil
         store.save(ApalagiItem(title: title))
         input.string = ""
         input.needsDisplay = true

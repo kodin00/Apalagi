@@ -4,6 +4,7 @@ import AppKit
 #endif
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: ApalagiPresenter
 
     var body: some View {
@@ -19,5 +20,8 @@ struct ContentView: View {
         }
         .tint(.accentColor)
         .onAppear { store.scheduleSync() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { store.scheduleSync() }
+        }
     }
 }

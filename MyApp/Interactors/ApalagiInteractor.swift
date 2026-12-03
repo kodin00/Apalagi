@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Observation
 import Security
 import WidgetKit
@@ -28,16 +29,6 @@ final class ApalagiInteractor {
             catch { status = "Could not save your access token: \(error.localizedDescription)" }
         }
     }
-    var syncSecret: String {
-        didSet {
-            do {
-                try TokenVault.save(syncSecret, account: "syncSecret")
-                scheduleSync()
-            } catch {
-                status = "Could not save your sync secret: \(error.localizedDescription)"
-            }
-        }
-    }
     private(set) var syncing = false
     var status = ""
     var lastSynced: Date?
@@ -45,14 +36,15 @@ final class ApalagiInteractor {
     @ObservationIgnored private var completedTaskCleanup: Task<Void, Never>?
     private var revision = 0
     private let fileURL: URL
+    private var syncRecords: [String: [UUID: TodoRecord]] = [:]
+    private var syncFileURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("todo-sync.json") }
 
     init() {
         let directory = URL.applicationSupportDirectory.appendingPathComponent("Apalagi", isDirectory: true)
         fileURL = directory.appendingPathComponent("items.json")
         syncEnabled = UserDefaults.standard.bool(forKey: "syncEnabled")
-        workerURL = UserDefaults.standard.string(forKey: "workerURL") ?? ""
+        workerURL = UserDefaults.standard.string(forKey: "workerURL") ?? "https://todo.addinsatria.com"
         token = TokenVault.load()
-        syncSecret = TokenVault.load(account: "syncSecret")
         lastSynced = UserDefaults.standard.object(forKey: "lastSynced") as? Date
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -61,6 +53,15 @@ final class ApalagiInteractor {
             }
         } catch {
             status = "Could not read saved items: \(error.localizedDescription)"
+        }
+        if FileManager.default.fileExists(atPath: syncFileURL.path) {
+            do {
+                syncRecords = try JSONDecoder().decode([String: [UUID: TodoRecord]].self, from: Data(contentsOf: syncFileURL))
+            } catch {
+                // Do not upload tasks with lost server identities.
+                status = "Could not read sync history: \(error.localizedDescription)"
+                syncEnabled = false
+            }
         }
         updateWidget()
         completedTaskCleanup = Task { [weak self] in
@@ -97,6 +98,10 @@ final class ApalagiInteractor {
         var updated = item
         updated.title = updated.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !updated.title.isEmpty else { return }
+        guard updated.kind != "todo" || updated.title.unicodeScalars.count <= 160 else {
+            status = "Todo titles can contain at most 160 characters."
+            return
+        }
         updated.updatedAt = Date()
         if let index = items.firstIndex(where: { $0.id == updated.id }) {
             items[index] = updated
@@ -146,92 +151,119 @@ final class ApalagiInteractor {
             do { try await Task.sleep(for: .seconds(1)) }
             catch { return }
             guard let self else { return }
+            self.pendingSync = nil
             await self.sync()
         }
     }
 
     func sync() async {
         guard syncEnabled, !syncing else { return }
-        guard let url = URL(string: workerURL.trimmingCharacters(in: .whitespacesAndNewlines)),
-              url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else {
-            status = "Enter a valid HTTPS sync URL in Settings."
+        guard let baseURL = URL(string: workerURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              baseURL.scheme == "https", baseURL.host != nil,
+              baseURL.user == nil, baseURL.password == nil,
+              baseURL.query == nil, baseURL.fragment == nil else {
+            status = "Enter a valid HTTPS base URL in Settings."
             return
         }
-        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            status = "Enter the access token from your Worker."
+        let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            status = "Enter your TODO_WRITE_KEY in Settings."
             return
         }
         let requestedURL = workerURL
         let requestedToken = token
-        let requestedSecret = syncSecret
         let requestedRevision = revision
+        let namespace = SHA256.hash(data: Data(baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let client = TodoClient(baseURL: baseURL, key: key)
         syncing = true
         defer {
             syncing = false
-            if syncEnabled && (revision != requestedRevision || workerURL != requestedURL || token != requestedToken || syncSecret != requestedSecret) {
+            if syncEnabled && (revision != requestedRevision || workerURL != requestedURL || token != requestedToken) {
                 scheduleSync()
             }
         }
+        func stillCurrent() -> Bool {
+            syncEnabled && workerURL == requestedURL && token == requestedToken
+        }
+        func remember(_ records: [UUID: TodoRecord]) throws {
+            syncRecords[namespace] = records
+            try JSONEncoder().encode(syncRecords).write(to: syncFileURL, options: .atomic)
+        }
         do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .custom { date, encoder in
-                var container = encoder.singleValueContainer()
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                try container.encode(formatter.string(from: date))
+            var records = syncRecords[namespace] ?? [:]
+            let snapshot = items.filter { $0.kind == "todo" }
+            for local in snapshot {
+                guard stillCurrent() else { return }
+                if let record = records[local.id] {
+                    if local.deleted {
+                        try await client.delete(record.id)
+                        guard stillCurrent() else { return }
+                        records.removeValue(forKey: local.id)
+                        try remember(records)
+                    } else if local.title != record.title || local.isCompleted != record.completed {
+                        do {
+                            let updated = try await client.update(record.id, title: local.title != record.title ? local.title : nil,
+                                                                  completed: local.isCompleted != record.completed ? local.isCompleted : nil)
+                            guard stillCurrent() else { return }
+                            records[local.id] = updated
+                        } catch TodoAPIError.http(404, _) {
+                            guard stillCurrent() else { return }
+                            if let index = items.firstIndex(where: { $0.id == local.id }), items[index] == local {
+                                items[index].deleted = true
+                            }
+                            records.removeValue(forKey: local.id)
+                            persist()
+                        }
+                        try remember(records)
+                    }
+                } else if !local.deleted {
+                    let created = try await client.create(title: local.title)
+                    // Save the server identity immediately so a later PATCH failure cannot create a duplicate.
+                    records[local.id] = created
+                    try remember(records)
+                    guard stillCurrent() else { return }
+                    if local.isCompleted {
+                        records[local.id] = try await client.update(created.id, title: local.title, completed: true)
+                        try remember(records)
+                    }
+                }
             }
-            var request = URLRequest(url: url)
-            request.httpMethod = "PUT"
-            request.timeoutInterval = 30
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            if !requestedSecret.isEmpty {
-                request.setValue(requestedSecret, forHTTPHeaderField: "X-Sync-Secret")
+
+            let remote = try await client.list()
+            guard stillCurrent() else { return }
+            let remoteIDs = Set(remote.map(\.id))
+            let snapshots = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, $0) })
+            for (localID, record) in records where !remoteIDs.contains(record.id) {
+                if let index = items.firstIndex(where: { $0.id == localID }),
+                   items[index] == snapshots[localID] {
+                    items[index].deleted = true
+                }
+                records.removeValue(forKey: localID)
             }
-            request.httpBody = try encoder.encode(SyncEnvelope(items: items))
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let response = response as? HTTPURLResponse else { throw SyncError.invalidResponse }
-            guard (200...299).contains(response.statusCode) else { throw SyncError.http(response.statusCode) }
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .custom { decoder in
-                let container = try decoder.singleValueContainer()
-                let value = try container.decode(String.self)
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                if let date = formatter.date(from: value) { return date }
-                formatter.formatOptions = [.withInternetDateTime]
-                if let date = formatter.date(from: value) { return date }
-                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid timestamp")
+            for todo in remote {
+                if let localID = records.first(where: { $0.value.id == todo.id })?.key,
+                   let index = items.firstIndex(where: { $0.id == localID }) {
+                    // Preserve edits made while requests were in flight.
+                    if items[index] == snapshots[localID] {
+                        items[index].title = todo.title
+                        items[index].isCompleted = todo.completed
+                        items[index].updatedAt = todo.updatedAt
+                    }
+                    records[localID] = todo
+                } else {
+                    let item = ApalagiItem(title: todo.title, isCompleted: todo.completed, updatedAt: todo.updatedAt)
+                    items.append(item)
+                    records[item.id] = todo
+                }
             }
-            let remote = try decoder.decode(SyncEnvelope.self, from: data)
-            // Ignore responses from a server or account the user has since changed.
-            guard syncEnabled, workerURL == requestedURL, token == requestedToken, syncSecret == requestedSecret else { return }
-            // Merge against current state: edits made while the request was in flight survive.
-            var merged = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, b in
-                a.updatedAt >= b.updatedAt ? a : b
-            })
-            for item in remote.items {
-                if let local = merged[item.id], local.updatedAt >= item.updatedAt { continue }
-                merged[item.id] = item
-            }
-            items = Array(merged.values)
+            try remember(records)
             persist()
             lastSynced = Date()
             UserDefaults.standard.set(lastSynced, forKey: "lastSynced")
-            status = revision == requestedRevision ? "Everything is up to date." : "Syncing latest edits…"
+            status = "Everything is up to date."
         } catch {
-            status = "Sync failed: \(error.localizedDescription)"
-        }
-    }
-}
-
-private enum SyncError: LocalizedError {
-    case invalidResponse
-    case http(Int)
-    var errorDescription: String? {
-        switch self {
-        case .invalidResponse: "The server returned an invalid response."
-        case .http(let code): code == 401 ? "Check your access token." : "The server returned HTTP \(code)."
+            if stillCurrent() { status = "Sync failed: \(error.localizedDescription)" }
         }
     }
 }
