@@ -1,18 +1,16 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../item.dart';
 import '../store.dart';
 import 'editor.dart';
-import 'item_list.dart';
 import 'settings.dart';
+import 'todo_list.dart';
 
 /// The green of the check mark in the app icon.
 const _seed = Color(0xFF037C72);
 
 ThemeData _theme(Brightness brightness) => ThemeData(
   colorScheme: ColorScheme.fromSeed(seedColor: _seed, brightness: brightness),
-  snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
 );
 
 class ApalagiApp extends StatefulWidget {
@@ -26,7 +24,11 @@ class ApalagiApp extends StatefulWidget {
 
 class _ApalagiAppState extends State<ApalagiApp> {
   late final _lifecycle = AppLifecycleListener(
-    onResume: widget.store.scheduleSync,
+    onResume: () {
+      // Timers stand still while Android has the app frozen.
+      widget.store.clearDone();
+      widget.store.scheduleSync();
+    },
   );
 
   @override
@@ -82,29 +84,23 @@ class _HomeState extends State<_Home> {
 
   @override
   Widget build(BuildContext context) {
-    final kind = switch (_tab) {
-      0 => ItemKind.todo,
-      1 => ItemKind.note,
-      _ => null,
-    };
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       body: IndexedStack(
         index: _tab,
         children: [
-          ItemList(store: widget.store, kind: ItemKind.todo),
-          ItemList(store: widget.store, kind: ItemKind.note),
+          TodoList(store: widget.store),
           SettingsScreen(store: widget.store),
         ],
       ),
-      floatingActionButton: kind == null
+      floatingActionButton: _tab != 0
           ? null
           : FloatingActionButton(
               shape: const CircleBorder(),
               backgroundColor: colors.primary,
               foregroundColor: colors.onPrimary,
-              tooltip: newItemLabel(kind),
-              onPressed: () => openEditor(context, widget.store, kind: kind),
+              tooltip: newTodoLabel,
+              onPressed: () => openEditor(context, widget.store),
               child: const Icon(Icons.add),
             ),
       bottomNavigationBar: NavigationBar(
@@ -116,11 +112,6 @@ class _HomeState extends State<_Home> {
         },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.checklist), label: 'Todos'),
-          NavigationDestination(
-            icon: Icon(Icons.sticky_note_2_outlined),
-            selectedIcon: Icon(Icons.sticky_note_2),
-            label: 'Notes',
-          ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),

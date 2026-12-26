@@ -50,7 +50,7 @@ class SettingsScreen extends StatelessWidget {
         SwitchListTile(
           title: const Text('Sync'),
           subtitle: const Text(
-            'Sync your todos with your server. Notes stay on this device.',
+            'Sync your todos with your server. Their notes stay on this device.',
           ),
           value: store.syncEnabled,
           onChanged: store.setSyncEnabled,
@@ -76,7 +76,8 @@ class SettingsScreen extends StatelessWidget {
                 'Enter your HTTPS base URL and TODO_WRITE_KEY. The same key is '
                 'used for reads and writes and is stored in the Android '
                 'Keystore. Sync runs after changes and when you open the app. '
-                'Todo titles and completion sync; notes stay on this device.',
+                'Titles, order, and what is going or done sync; the notes in a '
+                'todo stay on this device.',
                 style: quiet,
               ),
             ],
@@ -91,7 +92,7 @@ class SettingsScreen extends StatelessWidget {
                   ? store.status
                   : store.syncEnabled
                   ? 'Ready to sync when you are.'
-                  : 'Sync is off. Your items stay on this device.',
+                  : 'Sync is off. Your todos stay on this device.',
             ),
           ),
           subtitle: switch (store.lastSynced) {

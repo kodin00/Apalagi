@@ -4,25 +4,17 @@ import 'package:material_ui/material_ui.dart';
 import '../item.dart';
 import '../store.dart';
 
-String newItemLabel(ItemKind kind) =>
-    kind == ItemKind.todo ? 'New Todo' : 'New Note';
+const newTodoLabel = 'New Todo';
 
-/// Opens the editor for [item], or for a new item of [kind].
-Future<void> openEditor(
-  BuildContext context,
-  Store store, {
-  Item? item,
-  ItemKind kind = ItemKind.todo,
-}) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    fullscreenDialog: true,
-    builder: (_) => _Editor(
-      store: store,
-      item: item ?? Item(kind: kind),
-      isNew: item == null,
-    ),
-  ),
-);
+/// Opens the editor for [item], or for a new todo.
+Future<void> openEditor(BuildContext context, Store store, [Item? item]) =>
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) =>
+            _Editor(store: store, item: item ?? Item(), isNew: item == null),
+      ),
+    );
 
 class _Editor extends StatefulWidget {
   const _Editor({required this.store, required this.item, required this.isNew});
@@ -92,9 +84,8 @@ class _EditorState extends State<_Editor> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([_title, _notes]),
     builder: (context, _) {
-      final kind = widget.item.kind;
       final length = _title.text.trim().length;
-      final problem = titleProblem(_title.text, kind);
+      final problem = titleProblem(_title.text);
       final tooLong = problem != null && length > 0;
       return PopScope(
         canPop: !_changed,
@@ -108,7 +99,7 @@ class _EditorState extends State<_Editor> {
               tooltip: 'Cancel',
               onPressed: () => Navigator.maybePop(context),
             ),
-            title: Text(widget.isNew ? newItemLabel(kind) : 'Edit'),
+            title: Text(widget.isNew ? newTodoLabel : 'Edit'),
             actions: [
               TextButton(
                 onPressed: problem == null ? _save : null,
@@ -143,9 +134,7 @@ class _EditorState extends State<_Editor> {
                     decoration: InputDecoration(
                       border: const OutlineInputBorder(),
                       labelText: 'Title',
-                      hintText: kind == ItemKind.todo
-                          ? 'What needs doing?'
-                          : 'Note title',
+                      hintText: 'What needs doing?',
                       errorText: tooLong ? problem : null,
                       errorMaxLines: 4,
                       counterText: tooLong ? '$length/$maxTodoTitle' : null,

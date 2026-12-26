@@ -4,7 +4,7 @@ import 'item.dart';
 
 /// Everything the screens need. Notifies its listeners on every change.
 abstract class Store extends ChangeNotifier {
-  /// All items, including deleted ones, in no particular order.
+  /// All items, including deleted ones and old notes. Todos are in list order.
   List<Item> get items;
 
   bool get syncEnabled;
@@ -20,7 +20,13 @@ abstract class Store extends ChangeNotifier {
   /// rejects.
   void save(Item item);
   void toggle(Item item);
+
+  /// Moves an open todo between Going and Todo.
+  void setGoing(Item item, bool going);
   void delete(Item item);
+
+  /// Deletes the todos that have been in Done for a day.
+  void clearDone();
 
   void setSyncEnabled(bool value);
   void setServerUrl(String value);

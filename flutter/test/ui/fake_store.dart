@@ -8,9 +8,12 @@ class FakeStore extends Store {
   final Map<String, Item> _items;
   int scheduled = 0;
   int synced = 0;
+  int cleared = 0;
 
   @override
-  List<Item> get items => _items.values.toList();
+  List<Item> get items =>
+      _items.values.toList()
+        ..sort((a, b) => (a.position ?? 0).compareTo(b.position ?? 0));
   @override
   bool syncEnabled = false;
   @override
@@ -33,7 +36,7 @@ class FakeStore extends Store {
 
   @override
   void save(Item item) {
-    if (titleProblem(item.title, item.kind) != null) return;
+    if (titleProblem(item.title) != null) return;
     change(
       () => _items[item.id] = item.copyWith(updatedAt: DateTime.now().toUtc()),
     );
@@ -42,7 +45,11 @@ class FakeStore extends Store {
   @override
   void toggle(Item item) => save(item.copyWith(completed: !item.completed));
   @override
+  void setGoing(Item item, bool going) => save(item.copyWith(going: going));
+  @override
   void delete(Item item) => save(item.copyWith(deleted: true));
+  @override
+  void clearDone() => cleared++;
   @override
   void setSyncEnabled(bool value) => change(() => syncEnabled = value);
   @override
@@ -57,42 +64,41 @@ class FakeStore extends Store {
 
 Item todo(
   String title, {
-  int day = 1,
+  int at = 1,
   String notes = '',
   bool completed = false,
+  bool going = false,
   bool deleted = false,
 }) => Item(
   title: title,
   notes: notes,
   completed: completed,
+  going: going,
+  position: at,
   deleted: deleted,
-  updatedAt: DateTime.utc(2026, 1, day),
+  updatedAt: DateTime.utc(2026),
 );
 
-Item note(String title, {int day = 1, String notes = ''}) => Item(
-  title: title,
-  notes: notes,
-  kind: ItemKind.note,
-  updatedAt: DateTime.utc(2026, 1, day),
-);
+Item note(String title) => Item(title: title, kind: ItemKind.note);
 
 List<Item> samples() => [
-  todo('Buy oat milk', day: 9),
+  todo('Buy oat milk'),
   todo(
-    'Book the dentist',
-    day: 8,
+    '[home] Book the dentist',
+    at: 2,
     notes:
         'Ask for a morning slot, and whether the X-ray from last year is '
         'still good enough for the insurance form.',
   ),
   todo(
-    'Send the slides for the quarterly planning meeting to everyone who '
-    'could not join on Tuesday',
-    day: 7,
+    '[work] Send the slides for the quarterly planning meeting to everyone '
+    'who could not join on Tuesday',
+    at: 3,
   ),
-  todo('Water the plants', day: 6, notes: 'Not the cactus'),
-  todo('Renew the library card', day: 5, completed: true),
-  todo('Fix the kitchen tap', day: 4, completed: true, notes: '12 mm washer'),
-  note('Gift ideas', day: 3, notes: 'Lamp, tea set, that book about maps'),
-  note('Wi-Fi at the cabin', day: 2),
+  todo('Water the plants', at: 4, notes: 'Not the cactus'),
+  todo('[api] Return the order of a list', at: 5, going: true),
+  todo('Paint the fence', at: 6, going: true, notes: 'Two coats'),
+  todo('[home] Renew the library card', at: 7, completed: true),
+  todo('Fix the kitchen tap', at: 8, completed: true, notes: '12 mm washer'),
+  note('Wi-Fi at the cabin'),
 ];

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:apalagi/item.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -10,11 +12,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 const writeKey = 'write-key-write-key-write-key';
 const readKey = 'read-key-read-key-read-key';
 
+/// What the server knows about "going" and "position".
+enum Era {
+  /// Nothing.
+  old,
+
+  /// The columns exist, but the worker only returns them, as they are.
+  migrated,
+  current,
+}
+
 /// todo-worker/worker.js in memory.
 class FakeServer {
   FakeServer({this.host = 'todo.test'});
 
   final String host;
+  Era era = Era.current;
   final Map<String, Map<String, Object>> todos = {};
 
   /// 'METHOD /path' of every request.
@@ -43,24 +56,72 @@ class FakeServer {
     for (final todo in todos.values) todo['title']! as String,
   ];
 
-  String add(String title, {bool completed = false}) {
+  /// Bodies of the POSTs and PATCHes.
+  final List<Map<String, Object?>> bodies = [];
+
+  /// Titles in list order.
+  List<String> get ordered {
+    int position(Map<String, Object> todo) => todo['position']! as int;
+    final rows = todos.values.toList()
+      ..sort((a, b) {
+        final byPosition = position(a).compareTo(position(b));
+        return byPosition != 0
+            ? byPosition
+            : '${a['id']}'.compareTo('${b['id']}');
+      });
+    return [for (final todo in rows) todo['title']! as String];
+  }
+
+  String add(
+    String title, {
+    bool completed = false,
+    bool going = false,
+    int? position,
+  }) {
+    final last = todos.values.fold(
+      0,
+      (last, todo) => max(last, todo['position']! as int),
+    );
     final time = _now();
     final id = '00000000-0000-4000-8000-${'$_ids'.padLeft(12, '0')}';
     todos[id] = {
       'id': id,
       'title': title,
       'completed': completed,
+      'going': going && !completed,
+      'position': position ?? last + positionStep,
       'created_at': time,
       'updated_at': time,
     };
     return id;
   }
 
-  void edit(String id, {String? title, bool? completed}) => todos[id]!.addAll({
-    'title': ?title,
-    'completed': ?completed,
-    'updated_at': _now(),
-  });
+  void edit(
+    String id, {
+    String? title,
+    bool? completed,
+    bool? going,
+    int? position,
+  }) {
+    final todo = todos[id]!
+      ..addAll({
+        'title': ?title,
+        'completed': ?completed,
+        'going': ?going,
+        'position': ?position,
+        'updated_at': _now(),
+      });
+    if (todo['completed'] == true) todo['going'] = false;
+  }
+
+  /// [todo] as this era of the worker returns it.
+  Map<String, Object> _row(Map<String, Object> todo) => switch (era) {
+    Era.old => {...todo}..removeWhere((key, _) => _newFields.contains(key)),
+    Era.migrated => {...todo, 'going': todo['going'] == true ? 1 : 0},
+    Era.current => todo,
+  };
+
+  static const _newFields = ['going', 'position'];
 
   Map<String, Object> named(String title) =>
       todos.values.singleWhere((todo) => todo['title'] == title);
@@ -104,14 +165,16 @@ class FakeServer {
     }
     try {
       return switch (method) {
-        'POST' => _json(todos[add(_title(_body(request)['title']))]!, 201),
+        'POST' => _post(_body(request)),
         'PATCH' => _patch(id!, _body(request)),
         'DELETE' =>
           todos.remove(id) == null
               ? error(404, 'Task not found')
               : http.Response('', 204),
         _ when id != null =>
-          todos[id] == null ? error(404, 'Task not found') : _json(todos[id]!),
+          todos[id] == null
+              ? error(404, 'Task not found')
+              : _json(_row(todos[id]!)),
         _ => _list(request.url.queryParameters),
       };
     } on _BadRequest catch (bad) {
@@ -126,7 +189,20 @@ class FakeServer {
     if (request.bodyBytes.length > 4096) {
       throw const _BadRequest(413, 'Request body is too large');
     }
-    return jsonDecode(request.body) as Map<String, Object?>;
+    final body = jsonDecode(request.body) as Map<String, Object?>;
+    bodies.add(body);
+    return era == Era.current
+        ? body
+        : ({...body}..removeWhere((key, _) => _newFields.contains(key)));
+  }
+
+  http.Response _post(Map<String, Object?> body) {
+    final id = add(
+      _title(body['title']),
+      going: body['going'] as bool? ?? false,
+      position: body['position'] as int?,
+    );
+    return _json(_row(todos[id]!), 201);
   }
 
   String _title(Object? value) {
@@ -146,12 +222,20 @@ class FakeServer {
   http.Response _patch(String id, Map<String, Object?> body) {
     final title = body.containsKey('title') ? _title(body['title']) : null;
     final completed = body['completed'] as bool?;
-    if (title == null && completed == null) {
-      return error(400, 'Send a title or completed value');
+    final going = body['going'] as bool?;
+    final position = body['position'] as int?;
+    if ((title ?? completed ?? going ?? position) == null) {
+      return error(400, 'Send a title, completed, going or position value');
     }
     if (!todos.containsKey(id)) return error(404, 'Task not found');
-    edit(id, title: title, completed: completed);
-    return _json(todos[id]!);
+    edit(
+      id,
+      title: title,
+      completed: completed,
+      going: going,
+      position: position,
+    );
+    return _json(_row(todos[id]!));
   }
 
   http.Response _list(Map<String, String> query) {
@@ -168,7 +252,7 @@ class FakeServer {
       });
     final rest = rows.skip(offset);
     return _json({
-      'todos': rest.take(limit).toList(),
+      'todos': rest.take(limit).map(_row).toList(),
       'next_offset': rest.length > limit ? offset + limit : null,
     });
   }

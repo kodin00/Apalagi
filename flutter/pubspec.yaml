@@ -1,5 +1,5 @@
 name: apalagi
-description: "Todos and notes, with optional sync to a todo server."
+description: "Todos, with optional sync to a todo server."
 publish_to: 'none'
 version: 0.1.0+1
 

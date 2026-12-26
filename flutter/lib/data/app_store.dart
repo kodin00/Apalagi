@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -17,6 +18,12 @@ const defaultServerUrl = 'https://todo.addinsatria.com';
 const _itemsFile = 'items.json';
 const _recordsFile = 'todo-sync.json';
 const _keyName = 'writeKey';
+
+/// How long completed todos stay in Done, as in Kantui.
+const _doneFor = Duration(days: 1);
+
+/// The largest position the server accepts.
+const _maxPosition = (1 << 53) - 1;
 
 class AppStore extends Store {
   AppStore._(
@@ -51,10 +58,8 @@ class AppStore extends Store {
     );
     await store._load();
     store._publishOpenTodos();
-    store._cleanup = Timer.periodic(
-      cleanupInterval,
-      (_) => store._clearCompleted(),
-    );
+    store.clearDone();
+    store._cleanup = Timer.periodic(cleanupInterval, (_) => store.clearDone());
     return store;
   }
 
@@ -94,7 +99,30 @@ class AppStore extends Store {
   bool _disposed = false;
 
   @override
-  List<Item> get items => List.unmodifiable(_items.values);
+  List<Item> get items {
+    final records = _records['${parseServerUrl(_serverUrl)}'];
+    // Two devices can pick the same position; the server's id decides then.
+    // Todos the server doesn't know yet go last.
+    final order = [
+      for (final item in _items.values)
+        (
+          item.position ?? _maxPosition,
+          records?[item.id]?.id ?? '~${item.id}',
+          item,
+        ),
+    ];
+    order.sort((a, b) {
+      final byPosition = a.$1.compareTo(b.$1);
+      return byPosition != 0 ? byPosition : a.$2.compareTo(b.$2);
+    });
+    return List.unmodifiable([for (final (_, _, item) in order) item]);
+  }
+
+  int get _nextPosition => min(
+    _maxPosition,
+    _items.values.fold(0, (last, item) => max(last, item.position ?? 0)) +
+        positionStep,
+  );
   @override
   bool get syncEnabled => _syncEnabled;
   @override
@@ -151,6 +179,14 @@ class AppStore extends Store {
           Item.fromJson(item as Map<String, dynamic>),
       ];
       _items.addAll({for (final item in items) item.id: item});
+      // Files from before there were positions: oldest first, as in Kantui.
+      final unplaced = [
+        for (final item in items)
+          if (item.isTodo && item.position == null) item,
+      ]..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
+      for (final (index, item) in unplaced.indexed) {
+        _items[item.id] = item.copyWith(position: (index + 1) * positionStep);
+      }
     });
     if (!itemsRead) {
       _notices['items'] = 'Could not read saved items.';
@@ -259,16 +295,14 @@ class AppStore extends Store {
   void _publishOpenTodos() {
     final callback = _onOpenTodos;
     if (callback == null) return;
-    final open =
-        _items.values
-            .where((item) => item.isTodo && !item.completed && !item.deleted)
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final todos = items.where((item) => item.isTodo && !item.deleted);
     try {
       // The type says void, but the callback may still return a Future, and
       // its error would otherwise go unhandled.
       final result = (callback as Object? Function(List<String>))([
-        for (final item in open) item.title,
+        for (final section in [Section.going, Section.todo])
+          for (final item in todos)
+            if (item.section == section) item.title,
       ]);
       if (result is Future) result.ignore();
     } catch (_) {
@@ -276,19 +310,23 @@ class AppStore extends Store {
     }
   }
 
-  void _clearCompleted() {
+  @override
+  void clearDone() {
     final now = DateTime.now().toUtc();
     final done = [
       for (final item in _items.values)
-        if (item.isTodo && item.completed && !item.deleted)
+        if (item.isTodo && !item.deleted && _isOld(item.completedAt, now))
           item.copyWith(deleted: true, updatedAt: now),
     ];
     if (done.isNotEmpty) _change(done);
   }
 
+  static bool _isOld(DateTime? completedAt, DateTime now) =>
+      completedAt != null && now.difference(completedAt) >= _doneFor;
+
   @override
   void save(Item item) {
-    final problem = titleProblem(item.title, item.kind);
+    final problem = titleProblem(item.title);
     if (problem != null) {
       if (item.title.trim().isNotEmpty) _say(problem);
       return;
@@ -296,13 +334,14 @@ class AppStore extends Store {
     _change([
       item.copyWith(
         title: item.title.trim(),
+        position: item.position ?? _nextPosition,
         updatedAt: DateTime.now().toUtc(),
       ),
     ]);
   }
 
-  // Toggle and delete start from the stored item: the caller's copy may be
-  // stale, and its title may be one that save() rejects.
+  // These start from the stored item: the caller's copy may be stale, and its
+  // title may be one that save() rejects.
   @override
   void toggle(Item item) {
     final stored = _items[item.id];
@@ -314,6 +353,13 @@ class AppStore extends Store {
         updatedAt: DateTime.now().toUtc(),
       ),
     ]);
+  }
+
+  @override
+  void setGoing(Item item, bool going) {
+    final stored = _items[item.id];
+    if (stored == null || stored.completed || stored.going == going) return;
+    _change([stored.copyWith(going: going, updatedAt: DateTime.now().toUtc())]);
   }
 
   @override
@@ -425,8 +471,9 @@ class AppStore extends Store {
     }
   }
 
-  /// Sends local changes, then applies remote ones. [records] belongs to this
-  /// server, so it is updated even when [check] is about to stop the sync.
+  /// Fetches the server's todos, sends local changes, then applies remote ones.
+  /// [records] belongs to this server, so it is updated even when [check] is
+  /// about to stop the sync.
   Future<String> _exchange(
     TodoClient client,
     Map<String, TodoRecord> records,
@@ -438,21 +485,6 @@ class AppStore extends Store {
     };
     final rejected = <String, String>{};
 
-    for (final local in snapshot.values) {
-      check();
-      try {
-        await _push(client, records, local, check);
-      } on TodoException catch (error) {
-        if (error.code == 400 || error.code == 413) {
-          rejected[local.id] = '"${local.title}" (${error.message})';
-        } else if (error.code != 404 || !records.containsKey(local.id)) {
-          rethrow;
-        }
-        // A 404 for a known todo is confirmed with find() below.
-      }
-    }
-
-    check();
     final remote = {for (final todo in await client.list()) todo.id: todo};
     final unlisted = [
       for (final record in records.values)
@@ -463,7 +495,38 @@ class AppStore extends Store {
       final todo = await client.find(id);
       if (todo != null) remote[id] = todo;
     }
+
+    for (final local in snapshot.values) {
+      check();
+      try {
+        await _push(client, records, remote, local, check);
+      } on TodoException catch (error) {
+        final id = records[local.id]?.id;
+        if (error.code == 400 || error.code == 413) {
+          rejected[local.id] = '"${local.title}" (${error.message})';
+        } else if (error.code != 404 ||
+            id == null ||
+            await client.find(id) != null) {
+          rethrow;
+        } else {
+          remote.remove(id);
+        }
+      }
+    }
     check();
+
+    // A server without positions lists by age, and will start from these
+    // positions when it is upgraded.
+    final aged = remote.values.where((todo) => todo.position == null).toList()
+      ..sort((a, b) {
+        final byAge = a.createdAt.compareTo(b.createdAt);
+        return byAge != 0 ? byAge : a.id.compareTo(b.id);
+      });
+    final positions = {
+      for (final todo in remote.values) todo.id: ?todo.position,
+      for (final (index, todo) in aged.indexed)
+        todo.id: (index + 1) * positionStep,
+    };
 
     // The files can't be written together. In this order an app that is killed
     // in between never uploads a todo twice or reverts a remote change:
@@ -471,14 +534,20 @@ class AppStore extends Store {
     final itemIds = {
       for (final MapEntry(:key, :value) in records.entries) value.id: key,
     };
+    final now = DateTime.now().toUtc();
     final added = <Item>[];
     for (final todo in remote.values) {
       final itemId = itemIds[todo.id];
       if (itemId != null && _items.containsKey(itemId)) continue;
+      // Kantui leaves these alone too. Adding one would only delete it from
+      // the server at the next cleanup.
+      if (todo.completed && _isOld(todo.updatedAt, now)) continue;
       final item = Item(
         id: itemId,
         title: todo.title,
         completed: todo.completed,
+        going: todo.going ?? false,
+        position: positions[todo.id],
         updatedAt: todo.updatedAt,
       );
       records[item.id] = todo;
@@ -495,17 +564,24 @@ class AppStore extends Store {
     for (final MapEntry(key: id, value: record) in records.entries.toList()) {
       final todo = remote[record.id];
       final item = _items[id];
-      // Any edit replaces the item, so edits made meanwhile are kept.
-      if (item != null &&
-          identical(item, snapshot[id]) &&
-          !rejected.containsKey(id)) {
-        _items[id] = todo == null
-            ? item.copyWith(deleted: true)
-            : item.copyWith(
-                title: todo.title,
-                completed: todo.completed,
-                updatedAt: todo.updatedAt,
-              );
+      final sent = snapshot[id];
+      if (item != null && sent != null) {
+        if (todo != null) {
+          _items[id] = _merge(
+            item,
+            rejected.containsKey(id)
+                ? sent.copyWith(
+                    title: record.title,
+                    completed: record.completed,
+                    going: record.going,
+                    position: record.position,
+                  )
+                : sent,
+            todo.copyWith(position: positions[todo.id]),
+          );
+        } else if (identical(item, sent)) {
+          _items[id] = item.copyWith(deleted: true);
+        }
       }
       if (todo == null) {
         records.remove(id);
@@ -525,35 +601,87 @@ class AppStore extends Store {
               '${rejected.values.join(', ')}';
   }
 
+  /// [item] with every value that still equals the one in [settled] replaced by
+  /// the server's. The other values are edits that still have to be sent.
+  static Item _merge(Item item, Item settled, TodoRecord todo) => item.copyWith(
+    title: serverTitle(item.title) == serverTitle(settled.title)
+        ? todo.title
+        : null,
+    completed: item.completed == settled.completed ? todo.completed : null,
+    going: item.going == settled.going ? todo.going : null,
+    position: item.position == settled.position ? todo.position : null,
+    updatedAt: todo.updatedAt,
+    // Still there, so it was reopened elsewhere: see _push.
+    deleted: item.deleted == settled.deleted ? false : null,
+  );
+
+  /// Sends what changed in [local] since the last sync, and updates [remote]
+  /// with the answer.
   Future<void> _push(
     TodoClient client,
     Map<String, TodoRecord> records,
+    Map<String, TodoRecord> remote,
     Item local,
     void Function() check,
   ) async {
     var record = records[local.id];
-    if (local.deleted) {
-      if (record == null) return;
-      await client.delete(record.id);
-      records.remove(local.id);
-      return _writeRecords();
-    }
     if (record == null) {
-      record = records[local.id] = await client.create(local.title);
+      if (local.deleted) return;
+      final ordered = remote.values.every((todo) => todo.position != null);
+      record = records[local.id] = await client.create(
+        local.title,
+        going: ordered ? local.going : null,
+        position: ordered ? local.position : null,
+      );
+      remote[record.id] = record;
       // Saved at once, so a failure from here on can't create it again.
       await _writeRecords();
       check();
     }
-    final title = serverTitle(local.title);
-    final newTitle = title == serverTitle(record.title) ? null : title;
-    final newCompleted = local.completed == record.completed
+    final todo = remote[record.id];
+    if (todo == null) return;
+    if (local.deleted) {
+      // A finished todo that was reopened elsewhere comes back instead.
+      if (record.completed && !todo.completed) return;
+      await client.delete(record.id);
+      remote.remove(record.id);
+      records.remove(local.id);
+      return _writeRecords();
+    }
+
+    // Null when there is nothing to send, or nobody to take it.
+    T? edit<T>(T mine, T? before, T? theirs) =>
+        before == null || theirs == null || mine == before || mine == theirs
         ? null
-        : local.completed;
-    if (newTitle == null && newCompleted == null) return;
-    records[local.id] = await client.update(
+        : mine;
+    final title = edit(
+      serverTitle(local.title),
+      serverTitle(record.title),
+      serverTitle(todo.title),
+    );
+    final completed = edit(local.completed, record.completed, todo.completed);
+    // Without an earlier value a started todo is an edit, but a position isn't:
+    // the app itself never moves todos.
+    final going = completed ?? todo.completed
+        ? null
+        : edit(local.going, record.going ?? false, todo.going);
+    final position = edit(local.position, record.position, todo.position);
+    if ((title ?? completed ?? going ?? position) == null) return;
+
+    remote[record.id] = await client.update(
       record.id,
-      title: newTitle,
-      completed: newCompleted,
+      title: title,
+      completed: completed,
+      going: going,
+      position: position,
+    );
+    // Only what was sent. The rest of the answer isn't in the items yet, and
+    // would pass for local edits if the sync ended here.
+    records[local.id] = record.copyWith(
+      title: title,
+      completed: completed,
+      going: completed == true && record.going != null ? false : going,
+      position: position,
     );
     await _writeRecords();
   }

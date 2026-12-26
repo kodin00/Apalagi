@@ -10,17 +10,27 @@ class TodoRecord {
     required this.id,
     required this.title,
     required this.completed,
+    required this.going,
+    required this.position,
+    required this.createdAt,
     required this.updatedAt,
   });
 
   factory TodoRecord.fromJson(Map<String, dynamic> json) {
     final id = json['id'] as String;
     if (!_uuid.hasMatch(id)) throw const FormatException('Invalid id');
+    // An old server on an already migrated database returns the bare columns,
+    // with a number here, but doesn't accept changes to them.
+    final going = json['going'];
+    final updatedAt = json['updated_at'] as String;
     return TodoRecord(
       id: id.toLowerCase(),
       title: json['title'] as String,
       completed: json['completed'] as bool,
-      updatedAt: DateTime.parse(json['updated_at'] as String).toUtc(),
+      going: going is bool ? going : null,
+      position: going is bool ? json['position'] as int : null,
+      createdAt: DateTime.parse(json['created_at'] as String? ?? updatedAt),
+      updatedAt: DateTime.parse(updatedAt).toUtc(),
     );
   }
 
@@ -29,12 +39,36 @@ class TodoRecord {
   final String id;
   final String title;
   final bool completed;
+
+  /// Null, like [position], when the server doesn't support it.
+  final bool? going;
+  final int? position;
+
+  /// Only right in answers from the server; it isn't saved.
+  final DateTime createdAt;
   final DateTime updatedAt;
+
+  TodoRecord copyWith({
+    String? title,
+    bool? completed,
+    bool? going,
+    int? position,
+  }) => TodoRecord(
+    id: id,
+    title: title ?? this.title,
+    completed: completed ?? this.completed,
+    going: going ?? this.going,
+    position: position ?? this.position,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
     'completed': completed,
+    'going': ?going,
+    'position': ?position,
     'updated_at': updatedAt.toIso8601String(),
   };
 }
@@ -207,20 +241,31 @@ class TodoClient {
     return _decode(json, TodoRecord.fromJson);
   }
 
-  Future<TodoRecord> create(String title) async => _decode(
-    await _request('POST', body: {'title': title}),
-    TodoRecord.fromJson,
-  );
+  Future<TodoRecord> create(String title, {bool? going, int? position}) async =>
+      _decode(
+        await _request(
+          'POST',
+          body: {'title': title, 'going': ?going, 'position': ?position},
+        ),
+        TodoRecord.fromJson,
+      );
 
   Future<TodoRecord> update(
     String id, {
     String? title,
     bool? completed,
+    bool? going,
+    int? position,
   }) async => _decode(
     await _request(
       'PATCH',
       id: id,
-      body: {'title': ?title, 'completed': ?completed},
+      body: {
+        'title': ?title,
+        'completed': ?completed,
+        'going': ?going,
+        'position': ?position,
+      },
     ),
     TodoRecord.fromJson,
   );
