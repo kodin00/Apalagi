@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="widget_corner_radius">16dp</dimen>
+    <dimen name="widget_padding">14dp</dimen>
+    <!-- In sp, so rows grow with the user's font size. -->
+    <dimen name="widget_row_height">26sp</dimen>
+</resources>

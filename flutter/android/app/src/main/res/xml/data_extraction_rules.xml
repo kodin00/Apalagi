@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer. Keep in step with backup_rules.xml.
+     Only the files folder (todos, notes, sync history) moves to a new phone.
+     Everything else stays: the sync key in shared preferences can't be decrypted
+     elsewhere, and datastore holds the settings, so sync starts switched off. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="." />
+        <exclude domain="file" path="datastore" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="." />
+        <exclude domain="file" path="datastore" />
+    </device-transfer>
+</data-extraction-rules>
