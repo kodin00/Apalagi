@@ -4,6 +4,8 @@
     <string name="widget_description">Keep your next todos close at hand.</string>
     <string name="widget_empty_title">All clear</string>
     <string name="widget_empty_body">A little room for what\'s next.</string>
+    <string name="widget_going">Going</string>
+    <string name="widget_todo">Todo</string>
     <string name="widget_sample_1">Plan your day</string>
     <string name="widget_sample_2">Make something good</string>
     <string name="widget_sample_3">Take a little break</string>

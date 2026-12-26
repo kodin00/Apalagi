@@ -1,15 +1,11 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'data/app_store.dart';
 import 'ui/app.dart';
-
-const _widget = MethodChannel('com.kodin.apalagi/widget');
+import 'ui/home_widget.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final store = await AppStore.open(
-    onOpenTodos: (titles) => _widget.invokeMethod<void>('setTitles', titles),
-  );
+  final store = await AppStore.open(onOpenTodos: updateHomeWidget);
   runApp(ApalagiApp(store: store));
 }

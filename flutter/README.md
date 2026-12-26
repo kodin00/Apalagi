@@ -9,7 +9,7 @@ Todos, kept on the phone, with optional sync to your own server. A Flutter port 
 - `[api] Fix it` shows `API` as a coloured tag, by the same rules as Kantui. The colours are the app's own.
 - Done todos are deleted after a day, on the server too.
 
-The home-screen widget shows your open todos, those in Going first: long-press the home screen, tap Widgets, then Apalagi.
+The home-screen widget shows your open todos with their tags, those in Going first: long-press the home screen, tap Widgets, then Apalagi.
 
 ## Run
 

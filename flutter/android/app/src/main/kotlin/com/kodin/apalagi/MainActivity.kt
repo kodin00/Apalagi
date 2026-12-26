@@ -9,8 +9,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.kodin.apalagi/widget")
             .setMethodCallHandler { call, result ->
-                if (call.method == "setTitles") {
-                    TodoWidget.setTitles(this, call.arguments<List<String>>().orEmpty())
+                if (call.method == "setTodos") {
+                    TodoWidget.setTodos(this, call.arguments<List<Map<String, Any?>>>().orEmpty())
                     result.success(null)
                 } else {
                     result.notImplemented()

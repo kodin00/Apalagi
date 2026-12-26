@@ -38,7 +38,7 @@ class AppStore extends Store {
 
   /// Loads the saved state. The store closes [client] when it is disposed.
   static Future<AppStore> open({
-    void Function(List<String> titles)? onOpenTodos,
+    void Function(List<Item> todos)? onOpenTodos,
     Directory? directory,
     http.Client? client,
     FlutterSecureStorage keyStorage = const FlutterSecureStorage(),
@@ -67,7 +67,7 @@ class AppStore extends Store {
   final http.Client _http;
   final FlutterSecureStorage _keyStorage;
   final SharedPreferencesAsync _preferences;
-  final void Function(List<String> titles)? _onOpenTodos;
+  final void Function(List<Item> todos)? _onOpenTodos;
   final Duration _syncDelay;
   final Duration _requestTimeout;
 
@@ -299,10 +299,10 @@ class AppStore extends Store {
     try {
       // The type says void, but the callback may still return a Future, and
       // its error would otherwise go unhandled.
-      final result = (callback as Object? Function(List<String>))([
+      final result = (callback as Object? Function(List<Item>))([
         for (final section in [Section.going, Section.todo])
           for (final item in todos)
-            if (item.section == section) item.title,
+            if (item.section == section) item,
       ]);
       if (result is Future) result.ignore();
     } catch (_) {

@@ -29,7 +29,7 @@ void main() {
     FakeServer? on,
     Duration syncDelay = _never,
     Duration cleanupInterval = _never,
-    void Function(List<String>)? onOpenTodos,
+    void Function(List<Item>)? onOpenTodos,
   }) async {
     final store = await AppStore.open(
       directory: directory,
@@ -248,7 +248,10 @@ void main() {
         Item(title: 'Note', kind: ItemKind.note),
       ]);
       final calls = <List<String>>[];
-      final store = await open(onOpenTodos: calls.add);
+      final store = await open(
+        onOpenTodos: (todos) =>
+            calls.add([for (final todo in todos) todo.title]),
+      );
       expect(calls, [
         ['Going', 'First', 'Second'],
       ]);
