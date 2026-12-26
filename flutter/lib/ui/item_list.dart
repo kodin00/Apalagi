@@ -98,7 +98,7 @@ class _ItemListState extends State<ItemList> {
                       child: Semantics(
                         header: true,
                         child: Text(
-                          'Completed',
+                          'Completed (${completed.length})',
                           style: Theme.of(context).textTheme.titleSmall
                               ?.copyWith(
                                 color: Theme.of(context).colorScheme.primary,

@@ -55,7 +55,7 @@ void main() {
       await open(tester, store);
       expect(shown(tester, store), ['new', 'old', 'done new', 'done old']);
       expect(
-        tester.getTopLeft(find.text('Completed')).dy,
+        tester.getTopLeft(find.text('Completed (2)')).dy,
         inExclusiveRange(
           tester.getTopLeft(find.text('old')).dy,
           tester.getTopLeft(find.text('done new')).dy,
@@ -170,10 +170,36 @@ void main() {
       await open(tester, store);
       await tap(tester, find.byType(Checkbox));
       expect(store.items.single.completed, isTrue);
-      expect(find.text('Completed'), findsOneWidget);
+      expect(find.text('Completed (1)'), findsOneWidget);
       await tap(tester, find.byType(Checkbox));
       expect(store.items.single.completed, isFalse);
-      expect(find.text('Completed'), findsNothing);
+      expect(find.textContaining('Completed'), findsNothing);
+    });
+
+    testWidgets('count the completed todos in the heading', (tester) async {
+      final store = FakeStore([
+        todo('done alpha', day: 1, completed: true),
+        todo('done too', day: 2, completed: true),
+        todo('open beta', day: 3),
+        todo('open gamma', day: 4),
+      ]);
+      await open(tester, store);
+      expect(find.text('Completed (2)'), findsOneWidget);
+
+      // The count covers only the completed todos matching the search.
+      await tester.enterText(find.byType(SearchBar), 'alpha');
+      await tester.pumpAndSettle();
+      expect(find.text('Completed (1)'), findsOneWidget);
+
+      await tap(tester, find.byTooltip('Clear search'));
+      // The heading disappears when nothing is completed.
+      store.change(() {
+        for (final item in store.items.where((i) => i.completed)) {
+          store.toggle(item);
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Completed'), findsNothing);
     });
 
     testWidgets('delete with a swipe, then undo', (tester) async {
