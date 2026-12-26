@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app theme's dark colours (lib/ui/app.dart): surface, onSurface, onSurfaceVariant, primary. -->
+<resources>
+    <color name="splash_background">#0E1513</color>
+    <color name="widget_background">#0E1513</color>
+    <color name="widget_text">#DDE4E1</color>
+    <color name="widget_text_secondary">#BEC9C5</color>
+    <color name="widget_accent">#83D5C6</color>
+</resources>

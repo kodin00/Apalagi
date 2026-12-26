@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker preview before Android 12, which can't show previewLayout. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="110dp"
+    android:viewportWidth="180"
+    android:viewportHeight="110">
+    <path
+        android:fillColor="@color/widget_background"
+        android:pathData="M16,0h148a16,16 0 0,1 16,16v78a16,16 0 0,1 -16,16h-148a16,16 0 0,1 -16,-16v-78a16,16 0 0,1 16,-16z" />
+    <path
+        android:pathData="M24,19a6,6 0 1,0 0,12a6,6 0 1,0 0,-12zM24,49a6,6 0 1,0 0,12a6,6 0 1,0 0,-12zM24,79a6,6 0 1,0 0,12a6,6 0 1,0 0,-12z"
+        android:strokeWidth="1.5"
+        android:strokeColor="@color/widget_accent" />
+    <path
+        android:pathData="M42,25h74M42,55h104M42,85h88"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeColor="@color/widget_text_secondary" />
+</vector>
