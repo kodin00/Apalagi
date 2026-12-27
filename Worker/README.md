@@ -1,12 +1,16 @@
-# Optional personal sync Worker
+> PUBLIC
 
-This example provides a shared, single-user sync endpoint backed by Cloudflare Workers KV. Sync is optional; the app can continue to use local data without it. Anyone with the token can read and modify every record, so use a long random token and keep it private. Each installation should use its own KV namespace and token.
+# Personal sync Worker (legacy example)
+
+**The current apps can't sync with this Worker.** It serves `/sync`, while they call `/api/todos`; see [Sync](../README.md#sync) for the API they need.
+
+This example provides a shared, single-user sync endpoint backed by Cloudflare Workers KV. Anyone with the token can read and modify every record, so use a long random token and keep it private. Each installation should use its own KV namespace and token.
 
 ## Setup
 
 1. Install Node.js and Wrangler, and authenticate Wrangler with your Cloudflare account. From this directory, run `npx wrangler kv namespace create SYNC_KV` and put the returned namespace ID in `wrangler.jsonc`.
 2. Set a strong secret with `npx wrangler secret put SYNC_TOKEN`. Do not commit the token. For local development, put `SYNC_TOKEN=<your token>` in an untracked `.dev.vars` file.
-3. Run `npx wrangler dev` for local development or `npx wrangler deploy` to publish. Configure the app with the resulting Worker URL and the same token. No deployment is performed by this example.
+3. Run `npx wrangler dev` for local development or `npx wrangler deploy` to publish. Clients use the resulting Worker URL and the same token. No deployment is performed by this example.
 
 For details see [KV bindings](https://developers.cloudflare.com/kv/concepts/kv-bindings/) and [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
 
